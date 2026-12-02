@@ -10,8 +10,9 @@
         "php",
         "production"
     ],
-    "homepage": "https://github.com/push-in/pam-laravel",
+    "homepage": "https://pamphp.com/laravel/overview/",
     "support": {
+        "docs": "https://pamphp.com/laravel/overview/",
         "issues": "https://github.com/push-in/pam/issues",
         "source": "https://github.com/push-in/pam-laravel"
     },

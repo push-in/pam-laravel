@@ -12,7 +12,7 @@ Production lifecycle, isolation, observability, queues, and deployment tooling f
 ![PHP 8.5](https://img.shields.io/badge/php-8.5-777bb4)
 [![License](https://img.shields.io/github/license/push-in/pam-laravel?color=1f6feb)](LICENSE)
 
-[Install](#install) · [Operations](#quick-example) · [Lifecycle](#production-lifecycle) · [Releases](#zero-downtime-releases) · [Docs](#docs) · [Issues](https://github.com/push-in/pam-laravel/issues)
+[Documentation](https://pamphp.com/laravel/overview/) · [Install](#install) · [Operations](#quick-example) · [Lifecycle](#production-lifecycle) · [Releases](#zero-downtime-releases) · [Docs](#docs) · [Issues](https://github.com/push-in/pam-laravel/issues)
 
 </div>
 
@@ -107,7 +107,7 @@ See the full [production platform guide](https://github.com/push-in/pam/blob/mai
 <a id="docs"></a>
 ## <picture><img src=".github/assets/icons/book.svg" width="22" height="22" alt=""></picture> Docs
 
-- [Laravel on PAM](https://push-in.github.io/pam-docs/laravel/overview/)
+- [Laravel on PAM](https://pamphp.com/laravel/overview/)
 - [Production platform guide](https://github.com/push-in/pam/blob/main/docs/laravel-platform.md)
 - [PAM Octane](https://github.com/push-in/pam-octane)
 
@@ -125,6 +125,6 @@ PAM runs PHP natively on servers, desktops and phones. This repository is one pi
 | --- | --- | --- | --- |
 | the runtime and CLI | native desktop apps in PHP | native Android and iOS apps in PHP | every official package and plugin |
 
-<sub>Docs: [push-in.github.io/pam-docs](https://push-in.github.io/pam-docs/introduction/) · [Issues](https://github.com/push-in/pam-laravel/issues)</sub>
+<sub>Docs: [pamphp.com](https://pamphp.com/introduction/) · [Issues](https://github.com/push-in/pam-laravel/issues)</sub>
 
 <p align="center"><sub><a href="LICENSE">MIT License</a> · Made in Brazil by Pushin</sub></p>
