@@ -39,24 +39,6 @@ final readonly class AtomicDeployer
         return $realRelease;
     }
 
-    public function ready(): bool
-    {
-        $url = ConfigValue::string('pam.deploy.readiness_url');
-        $timeout = max(1, ConfigValue::int('pam.deploy.readiness_timeout_seconds', 30));
-        $deadline = microtime(true) + $timeout;
-        do {
-            $context = stream_context_create(['http' => ['timeout' => 1, 'ignore_errors' => true]]);
-            $body = @file_get_contents($url, false, $context);
-            $status = $http_response_header[0] ?? '';
-            if (is_string($body) && str_contains($status, ' 200 ')) {
-                return true;
-            }
-            usleep(250_000);
-        } while (microtime(true) < $deadline);
-
-        return false;
-    }
-
     public function rollback(): string
     {
         $root = realpath(ConfigValue::string('pam.deploy.root'));

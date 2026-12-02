@@ -43,6 +43,8 @@ pam artisan pam:process status
 pam artisan pam:process restart queue
 pam artisan pam:deploy /srv/app/releases/20260725-120000
 pam artisan pam:deploy --local --rollback
+pam artisan pam:reload
+pam artisan pam:compatibility laravel/horizon
 pam artisan pam:remote status production
 pam artisan pam:nightwatch
 pam artisan pam:autoscale queue --cpu=80 --p95=400
@@ -79,6 +81,17 @@ Application-specific cleanup can implement `Pam\Laravel\Contracts\LifecycleHook`
 
 Prepare an immutable release inside `PAM_DEPLOY_ROOT`, run migrations and framework cache generation in the release, then activate it with `pam:deploy`. Activation uses an atomic symlink replacement and records the previous target for rollback. Destructive schema changes should follow expand/migrate/contract deployment discipline.
 
+`pam:deploy --local` (and `pam:deploy --local --rollback`) then reloads the running cluster: it finds the `pam start` master through its state file (`PAM_MASTER_STATE_FILE`, default `storage/pam/master.json`) or the supervised `http` process, sends it `SIGHUP`, and waits until the control plane reports a new ready worker generation. If the new generation is not ready, the previous release is restored and reloaded. `pam artisan pam:reload` sends the same reload on its own.
+
+PAM resolves the entry script once, when the cluster starts. For symlinked release layouts, start the cluster from the stable entry script that `pam:install` publishes as `deploy/pam-entry.php`, copied next to the `current` symlink, so every reload boots the release `current` points to:
+
+```sh
+pam start /srv/app/pam-entry.php --workers 2 \
+  --admin-address 127.0.0.1:3011 --state-file /srv/app/run/master.json
+```
+
+A cluster started from `current/pam.php` keeps booting the release it started with; `pam:deploy --local` detects that and asks for one restart instead of reporting a reload that did not happen. `pam.php` reads `PAM_PORT` and `PAM_HOST`; the published systemd, Docker Compose and Kubernetes manifests set them.
+
 <a id="process-manifest"></a>
 ## <picture><img src=".github/assets/icons/file.svg" width="22" height="22" alt=""></picture> Process manifest
 
@@ -100,16 +113,25 @@ PAM's Laravel runtime remains conservative about request concurrency because Lar
 <a id="support-policy"></a>
 ## <picture><img src=".github/assets/icons/grid.svg" width="22" height="22" alt=""></picture> Support policy
 
-The compatibility matrix tests PHP 8.4 with the maintained Laravel 12 release and the current Laravel 13 release. The public compatibility registry lives in the main PAM repository.
-
-See the full [production platform guide](https://github.com/push-in/pam/blob/main/docs/laravel-platform.md) for OTLP traces, Nightwatch, PAM Cloud and Forge operations, autoscaling, MCP, package certification and reproducible benchmarks.
+The compatibility matrix covers the maintained Laravel 12 release and the current Laravel 13 release. The package compatibility registry ships with this package; `pam artisan pam:compatibility` reads it offline, and `PAM_COMPATIBILITY_REGISTRY` can point `--refresh` at a newer HTTPS copy. See the [package matrix](https://pamphp.com/laravel/package-matrix/) for what is exercised and the [package certification](https://pamphp.com/laravel/package-certification/) guide for certifying another package.
 
 <a id="docs"></a>
 ## <picture><img src=".github/assets/icons/book.svg" width="22" height="22" alt=""></picture> Docs
 
 - [Laravel on PAM](https://pamphp.com/laravel/overview/)
-- [Production platform guide](https://github.com/push-in/pam/blob/main/docs/laravel-platform.md)
+- [Package matrix](https://pamphp.com/laravel/package-matrix/)
+- [Package certification](https://pamphp.com/laravel/package-certification/)
 - [PAM Octane](https://github.com/push-in/pam-octane)
+
+<a id="testing"></a>
+## <picture><img src=".github/assets/icons/shield.svg" width="22" height="22" alt=""></picture> Testing
+
+```sh
+composer install
+composer verify   # PHPStan level 9 + PHPUnit
+```
+
+The suite needs no network and never touches a real database: it forces an in-memory SQLite connection and refuses to run on anything else. Release steps are in [CHANGELOG.md](CHANGELOG.md).
 
 <a id="pam-ecosystem"></a>
 ## <picture><img src=".github/assets/icons/plug.svg" width="22" height="22" alt=""></picture> Part of the PAM ecosystem

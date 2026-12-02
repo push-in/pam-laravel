@@ -16,8 +16,10 @@ spec:
           command: ["pam"]
           args: ["pam.php"]
           env:
-            - name: PORT
+            - name: PAM_PORT
               value: "3010"
+            - name: PAM_HOST
+              value: "0.0.0.0"
           ports: [{containerPort: 3010}]
           readinessProbe:
             httpGet: {path: /__pam/health, port: 3010}

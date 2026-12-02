@@ -46,17 +46,28 @@ final class CompatibilityCommand extends Command
                 ],
                 $rows,
             ));
+            $this->line('Full matrix and certification scope: '.self::MATRIX_URL);
         }
 
         return self::SUCCESS;
     }
 
+    public const string MATRIX_URL = 'https://pamphp.com/laravel/package-matrix/';
+    public const string BUNDLED_REGISTRY = __DIR__.'/../../resources/compatibility/laravel-packages.json';
+
     /** @return array<string, mixed> */
     private function registry(bool $refresh): array
     {
-        $cache = storage_path('pam/compatibility.json');
-        if ($refresh || !is_file($cache)) {
-            $url = ConfigValue::string('pam.compatibility_registry');
+        $url = ConfigValue::string('pam.compatibility_registry');
+        if ($url === '') {
+            if ($refresh) {
+                throw new RuntimeException('No remote registry is configured (PAM_COMPATIBILITY_REGISTRY); the registry bundled with pam-laravel is in use. Full matrix: '.self::MATRIX_URL);
+            }
+            $cache = self::BUNDLED_REGISTRY;
+        } else {
+            $cache = storage_path('pam/compatibility.json');
+        }
+        if ($url !== '' && ($refresh || !is_file($cache))) {
             if (!str_starts_with($url, 'https://')) {
                 throw new RuntimeException('The compatibility registry must use HTTPS.');
             }
@@ -67,7 +78,7 @@ final class CompatibilityCommand extends Command
             ]]);
             $contents = @file_get_contents($url, false, $context, 0, 2 * 1024 * 1024);
             if (!is_string($contents) || $contents === '') {
-                throw new RuntimeException('Could not download the PAM compatibility registry.');
+                throw new RuntimeException('Could not download the PAM compatibility registry from '.$url.'.');
             }
             $directory = dirname($cache);
             if (!is_dir($directory) && !mkdir($directory, 0750, true) && !is_dir($directory)) {

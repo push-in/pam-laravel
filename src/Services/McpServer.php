@@ -22,27 +22,37 @@ final readonly class McpServer
     public function run(): int
     {
         while (($line = fgets(STDIN)) !== false) {
-            $decoded = json_decode(trim($line), true);
-            $request = is_array($decoded) ? $decoded : [];
-            if (($request['jsonrpc'] ?? null) !== '2.0' || !is_string($request['method'] ?? null)) {
-                $this->write(['jsonrpc' => '2.0', 'id' => $request['id'] ?? null, 'error' => ['code' => -32600, 'message' => 'Invalid Request']]);
-                continue;
-            }
-            if (!array_key_exists('id', $request)) {
-                continue;
-            }
-            try {
-                $result = $this->dispatch($request['method'], is_array($request['params'] ?? null) ? $request['params'] : []);
-                $this->write(['jsonrpc' => '2.0', 'id' => $request['id'], 'result' => $result]);
-            } catch (Throwable $exception) {
-                $this->write(['jsonrpc' => '2.0', 'id' => $request['id'], 'error' => [
-                    'code' => -32603,
-                    'message' => $exception->getMessage(),
-                ]]);
+            $response = $this->handle($line);
+            if ($response !== null) {
+                fwrite(STDOUT, $response.PHP_EOL);
+                fflush(STDOUT);
             }
         }
 
         return 0;
+    }
+
+    /** Handle one JSON-RPC line and return the encoded response, or null for a notification. */
+    public function handle(string $line): ?string
+    {
+        $decoded = json_decode(trim($line), true);
+        $request = is_array($decoded) ? $decoded : [];
+        if (($request['jsonrpc'] ?? null) !== '2.0' || !is_string($request['method'] ?? null)) {
+            return $this->encode(['jsonrpc' => '2.0', 'id' => $request['id'] ?? null, 'error' => ['code' => -32600, 'message' => 'Invalid Request']]);
+        }
+        if (!array_key_exists('id', $request)) {
+            return null;
+        }
+        try {
+            $result = $this->dispatch($request['method'], is_array($request['params'] ?? null) ? $request['params'] : []);
+
+            return $this->encode(['jsonrpc' => '2.0', 'id' => $request['id'], 'result' => $result]);
+        } catch (Throwable $exception) {
+            return $this->encode(['jsonrpc' => '2.0', 'id' => $request['id'], 'error' => [
+                'code' => -32603,
+                'message' => $exception->getMessage(),
+            ]]);
+        }
     }
 
     /**
@@ -67,7 +77,8 @@ final readonly class McpServer
     /** @return list<array<string, mixed>> */
     private function tools(): array
     {
-        $empty = ['type' => 'object', 'properties' => [], 'additionalProperties' => false];
+        // An empty PHP array encodes as a JSON list; JSON Schema requires an object.
+        $empty = ['type' => 'object', 'properties' => new \stdClass(), 'additionalProperties' => false];
         $mutation = [
             'type' => 'object',
             'properties' => [
@@ -149,9 +160,8 @@ final readonly class McpServer
     }
 
     /** @param array<string, mixed> $message */
-    private function write(array $message): void
+    private function encode(array $message): string
     {
-        fwrite(STDOUT, json_encode($message, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES).PHP_EOL);
-        fflush(STDOUT);
+        return json_encode($message, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
     }
 }

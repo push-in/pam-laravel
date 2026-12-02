@@ -7,6 +7,7 @@ namespace Pam\Laravel\Console;
 use Illuminate\Console\Command;
 use Pam\Laravel\Enums\RemoteAction;
 use Pam\Laravel\Services\AtomicDeployer;
+use Pam\Laravel\Services\ClusterReloader;
 use Pam\Laravel\Services\RemoteControlClient;
 use Throwable;
 
@@ -15,7 +16,7 @@ final class DeployCommand extends Command
     protected $signature = 'pam:deploy {destination=production} {--rollback} {--local} {--release=}';
     protected $description = 'Deploy locally, to PAM Cloud, or through a Laravel Forge webhook';
 
-    public function handle(AtomicDeployer $deployer, RemoteControlClient $remote): int
+    public function handle(AtomicDeployer $deployer, RemoteControlClient $remote, ClusterReloader $reloader): int
     {
         $argument = $this->argument('destination');
         $destination = is_string($argument) ? $argument : 'production';
@@ -38,7 +39,7 @@ final class DeployCommand extends Command
             if ($this->option('rollback')) {
                 $active = $deployer->rollback();
                 $this->info("Active release: {$active}");
-                return self::SUCCESS;
+                return $this->reload($reloader, null);
             }
             if (!is_dir($destination)) {
                 $this->error('Local deployment requires an existing release directory.');
@@ -46,17 +47,38 @@ final class DeployCommand extends Command
             }
             $deployer->prepare($destination);
             $active = $deployer->activate($destination);
-            if (!$deployer->ready()) {
-                $deployer->rollback();
-                $this->error('Readiness failed; the previous release was restored.');
-                return self::FAILURE;
-            }
             $this->info("Active release: {$active}");
+            return $this->reload($reloader, $deployer);
         } catch (Throwable $exception) {
             $this->error($exception->getMessage());
             return self::FAILURE;
         }
+    }
 
-        return self::SUCCESS;
+    /** Reload the running cluster; roll the release back when the new generation is not ready. */
+    private function reload(ClusterReloader $reloader, ?AtomicDeployer $deployer): int
+    {
+        $result = $reloader->reload();
+        if (!$result->found) {
+            $this->warn('The release is active but no running PAM cluster was reloaded. '.$result->message);
+            return self::SUCCESS;
+        }
+        if ($result->ready) {
+            $this->info($result->message);
+            return self::SUCCESS;
+        }
+        $this->error($result->message);
+        if ($result->restartRequired) {
+            $this->error('The release is active; restart the PAM cluster to serve it.');
+            return self::FAILURE;
+        }
+        if ($deployer !== null) {
+            $restored = $deployer->rollback();
+            $this->error("Readiness failed; restored {$restored}.");
+            $retry = $reloader->reload();
+            $retry->ready ? $this->info($retry->message) : $this->error($retry->message);
+        }
+
+        return self::FAILURE;
     }
 }

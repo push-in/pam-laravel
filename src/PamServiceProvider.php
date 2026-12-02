@@ -35,6 +35,7 @@ use Pam\Laravel\Console\LeaksCommand;
 use Pam\Laravel\Console\McpCommand;
 use Pam\Laravel\Console\MigrateFromOctaneCommand;
 use Pam\Laravel\Console\NightwatchCommand;
+use Pam\Laravel\Console\ReloadCommand;
 use Pam\Laravel\Console\RemoteCommand;
 use Pam\Laravel\Console\SupervisorCommand;
 use Pam\Laravel\Contracts\TelemetryExporter;
@@ -46,6 +47,7 @@ use Pam\Laravel\Enums\JobEventType;
 use Pam\Laravel\Services\AtomicDeployer;
 use Pam\Laravel\Services\Autoscaler;
 use Pam\Laravel\Services\AutoscaleMetricsClient;
+use Pam\Laravel\Services\ClusterReloader;
 use Pam\Laravel\Services\HealthReporter;
 use Pam\Laravel\Services\LifecycleManager;
 use Pam\Laravel\Services\McpServer;
@@ -83,6 +85,7 @@ final class PamServiceProvider extends ServiceProvider
         $this->app->singleton(Autoscaler::class);
         $this->app->singleton(AutoscaleMetricsClient::class);
         $this->app->singleton(McpServer::class);
+        $this->app->singleton(ClusterReloader::class);
     }
 
     public function boot(Router $router): void
@@ -103,6 +106,7 @@ final class PamServiceProvider extends ServiceProvider
                 AutoscaleCommand::class,
                 McpCommand::class,
                 ForgeScriptCommand::class,
+                ReloadCommand::class,
             ]);
             $this->publishes([__DIR__.'/../config/pam.php' => config_path('pam.php')], 'pam-config');
             $this->publishes([
@@ -111,6 +115,7 @@ final class PamServiceProvider extends ServiceProvider
                 __DIR__.'/../stubs/pam.service' => base_path('deploy/pam.service'),
                 __DIR__.'/../stubs/kubernetes.yaml' => base_path('deploy/kubernetes.yaml'),
                 __DIR__.'/../stubs/forge-deploy.sh' => base_path('deploy/forge-deploy.sh'),
+                __DIR__.'/../stubs/pam-entry.php' => base_path('deploy/pam-entry.php'),
             ], 'pam-operations');
         }
 
@@ -120,18 +125,25 @@ final class PamServiceProvider extends ServiceProvider
         }
         $observabilityEnabled = ConfigValue::bool('pam.observability.enabled', true);
         $telemetryEnabled = ConfigValue::bool('pam.telemetry.enabled');
+        // PAM serves every request from a clone of the booted container. Lazy
+        // singletons first resolved inside that sandbox die with it, so the
+        // worker-lifetime services are resolved here, in the root container.
+        $this->app->make(LifecycleManager::class);
+        if ($observabilityEnabled) {
+            $this->app->make(ObservabilityRegistry::class);
+        }
         if ($observabilityEnabled || $telemetryEnabled) {
             $router->pushMiddlewareToGroup('web', ObserveRequest::class);
             $router->pushMiddlewareToGroup('api', ObserveRequest::class);
             DB::listen(function (QueryExecuted $query) use ($observabilityEnabled, $telemetryEnabled): void {
                 if ($observabilityEnabled) {
-                    $this->app->make(ObservabilityRegistry::class)->query($query->sql, $query->time);
+                    $this->app->make(ObservabilityRegistry::class)->query($query->sql, (float) $query->time);
                 }
                 if ($telemetryEnabled) {
                     $this->app->make(TelemetryManager::class)->child(
                         'db.query',
                         SpanKind::Client,
-                        (int) round($query->time * 1_000_000),
+                        (int) round(((float) $query->time) * 1_000_000),
                         [
                             'db.system.name' => $query->connectionName,
                             'db.query.summary' => $this->querySummary($query->sql),
