@@ -1,7 +1,7 @@
 {
     "processes": {
         "http": {
-            "command": ["pam", "start", "pam.php", "--workers", "2", "--admin-address", "127.0.0.1:3011"],
+            "command": ["pam", "start", "pam.php", "--workers", "2", "--admin-address", "127.0.0.1:3011", "--state-file", "storage/pam/master.json"],
             "instances": 1
         },
         "queue": {

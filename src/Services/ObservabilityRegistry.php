@@ -7,8 +7,19 @@ namespace Pam\Laravel\Services;
 use Pam\Laravel\Enums\JobEventType;
 use Pam\Laravel\Support\ConfigValue;
 
+/**
+ * Worker-lifetime metrics store.
+ *
+ * The service provider resolves this registry while the application boots, so
+ * PAM's per-request sandbox (a clone of the booted container) shares the same
+ * instance instead of discarding a fresh one after every request. Every list
+ * and map below is bounded, so a long-lived worker cannot leak through it.
+ */
 final class ObservabilityRegistry
 {
+    private const int MAX_SQL_LENGTH = 2048;
+    private const int MAX_QUERY_SHAPES = 1024;
+
     private int $requests = 0;
     private int $errors = 0;
     private int $queries = 0;
@@ -51,13 +62,17 @@ final class ObservabilityRegistry
         ++$this->queries;
         $this->queryNanoseconds += (int) round($milliseconds * 1_000_000);
         if ($milliseconds >= ConfigValue::float('pam.observability.slow_query_ms', 100)) {
-            $this->slowQueries[] = ['sql' => $sql, 'milliseconds' => $milliseconds];
+            $this->slowQueries[] = ['sql' => mb_substr($sql, 0, self::MAX_SQL_LENGTH), 'milliseconds' => $milliseconds];
             $limit = max(1, ConfigValue::int('pam.observability.query_limit', 128));
             if (count($this->slowQueries) > $limit) {
                 array_shift($this->slowQueries);
             }
         }
-        $shape = preg_replace(["/'[^']*'/", '/\\b\\d+\\b/'], ['?', '?'], $sql) ?: $sql;
+        $shape = mb_substr(preg_replace(["/'[^']*'/", '/\\b\\d+\\b/'], ['?', '?'], $sql) ?: $sql, 0, self::MAX_SQL_LENGTH);
+        if (!isset($this->requestQueryShapes[$shape]) && count($this->requestQueryShapes) >= self::MAX_QUERY_SHAPES) {
+            // Queue workers and console commands never pass through beginRequest().
+            $this->requestQueryShapes = [];
+        }
         $this->requestQueryShapes[$shape] = ($this->requestQueryShapes[$shape] ?? 0) + 1;
         $threshold = max(2, ConfigValue::int('pam.observability.n_plus_one_threshold', 8));
         if ($this->requestQueryShapes[$shape] === $threshold) {

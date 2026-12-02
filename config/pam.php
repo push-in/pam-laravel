@@ -48,10 +48,16 @@ return [
         'root' => env('PAM_DEPLOY_ROOT', base_path('releases')),
         'current' => env('PAM_DEPLOY_CURRENT', base_path('current')),
         'keep_releases' => (int) env('PAM_DEPLOY_KEEP_RELEASES', 5),
-        'readiness_url' => env('PAM_DEPLOY_READINESS_URL', 'http://127.0.0.1:3010/ready'),
+        // Optional application URL that must return 200 after a reload. The new
+        // worker generation is also verified through the master's control plane.
+        'readiness_url' => env('PAM_DEPLOY_READINESS_URL', ''),
         'readiness_timeout_seconds' => (int) env('PAM_DEPLOY_READINESS_TIMEOUT', 30),
         'migrate' => (bool) env('PAM_DEPLOY_MIGRATE', true),
         'binary' => env('PAM_DEPLOY_BINARY', 'pam'),
+        // State file written by `pam start --state-file`; used to reload the cluster.
+        'master_state' => env('PAM_MASTER_STATE_FILE', storage_path('pam/master.json')),
+        // Supervised process (pam.processes.json) reloaded when no state file is found.
+        'reload_process' => env('PAM_DEPLOY_RELOAD_PROCESS', 'http'),
     ],
     'supervisor' => [
         'manifest' => env('PAM_PROCESS_MANIFEST', base_path('pam.processes.json')),
@@ -94,8 +100,8 @@ return [
         'allow_mutations' => (bool) env('PAM_MCP_ALLOW_MUTATIONS', false),
         'confirmation_token' => env('PAM_MCP_CONFIRMATION_TOKEN'),
     ],
-    'compatibility_registry' => env(
-        'PAM_COMPATIBILITY_REGISTRY',
-        'https://raw.githubusercontent.com/push-in/pam/main/compatibility/laravel-packages.json',
-    ),
+    // The registry ships with this package. Set an HTTPS URL to use a newer
+    // registry with `pam artisan pam:compatibility --refresh`.
+    // Human-readable matrix: https://pamphp.com/laravel/package-matrix/
+    'compatibility_registry' => env('PAM_COMPATIBILITY_REGISTRY'),
 ];

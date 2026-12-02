@@ -4,13 +4,19 @@ After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/srv/app/current
-ExecStart=/usr/local/bin/pam start pam.php --workers 2 --admin-address 127.0.0.1:3011
+# Layout: /srv/app/pam-entry.php (copied from deploy/pam-entry.php), plus
+# /srv/app/current -> /srv/app/releases/<release>. The entry script lives
+# outside the releases so each reload boots the release `current` points to.
+WorkingDirectory=/srv/app
+ExecStart=/usr/local/bin/pam start /srv/app/pam-entry.php --workers 2 --admin-address 127.0.0.1:3011 --state-file /srv/app/run/master.json
+# Zero-downtime reload; `pam artisan pam:reload` and `pam:deploy --local` send
+# the same signal. Set PAM_MASTER_STATE_FILE=/srv/app/run/master.json in .env.
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=2
 User=www-data
 Environment=APP_ENV=production
-Environment=PORT=3010
+Environment=PAM_PORT=3010
 
 [Install]
 WantedBy=multi-user.target

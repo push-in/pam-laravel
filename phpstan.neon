@@ -1,0 +1,10 @@
+parameters:
+    level: 9
+    paths:
+        - src
+    ignoreErrors:
+        # Laravel 12 types Request::route() as non-null; Laravel 13 as nullable.
+        -
+            identifier: instanceof.alwaysTrue
+            path: src/Http/Middleware/ObserveRequest.php
+            reportUnmatched: false

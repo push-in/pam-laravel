@@ -156,9 +156,19 @@ final readonly class ProcessSupervisor
         $this->ensureDirectory($logs);
         $executable = implode(' ', array_map('escapeshellarg', $command));
         $log = escapeshellarg("{$logs}/{$name}-{$instance}.log");
-        $shell = "{$executable} >> {$log} 2>&1 & echo $!";
-        exec($shell, $output, $code);
-        $pid = (int) ($output[0] ?? 0);
+        // setsid detaches the process from the caller's session and terminal.
+        // The background job never inherits the caller's stdout: it would hold
+        // a pipe such as `pam artisan pam:process up | cat` open until it exits.
+        $shell = "if command -v setsid >/dev/null 2>&1; then setsid {$executable} < /dev/null >> {$log} 2>&1 & "
+            ."else {$executable} < /dev/null >> {$log} 2>&1 & fi; echo \$!";
+        $process = proc_open(['/bin/sh', '-c', $shell], $this->detachedDescriptors(), $pipes);
+        if (!is_resource($process)) {
+            throw new RuntimeException("Unable to start {$name}:{$instance}.");
+        }
+        $output = stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        $code = proc_close($process);
+        $pid = (int) trim(is_string($output) ? $output : '');
         if ($code !== 0 || $pid < 1) {
             throw new RuntimeException("Unable to start {$name}:{$instance}.");
         }
@@ -174,6 +184,44 @@ final readonly class ProcessSupervisor
             posix_kill($pid, SIGTERM);
             throw new RuntimeException("Unable to persist process state for {$name}:{$instance}.");
         }
+    }
+
+    /**
+     * Descriptors for the launcher shell. Besides stdio, every other descriptor
+     * open in this process (for example a stdout relay pipe of the embedding
+     * runtime) is replaced by /dev/null so the managed process cannot hold it.
+     *
+     * @return array<int, array{0: string, 1: string, 2?: string}>
+     */
+    private function detachedDescriptors(): array
+    {
+        $descriptors = [
+            0 => ['file', '/dev/null', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['file', '/dev/null', 'w'],
+        ];
+        foreach (['/proc/self/fd', '/dev/fd'] as $directory) {
+            $entries = @scandir($directory);
+            if ($entries === false) {
+                continue;
+            }
+            foreach ($entries as $entry) {
+                if (ctype_digit($entry) && (int) $entry > 2 && (int) $entry < 1024) {
+                    $descriptors[(int) $entry] = ['file', '/dev/null', 'r'];
+                }
+            }
+            break;
+        }
+
+        return $descriptors;
+    }
+
+    /** Return the verified PID of a running managed process instance, or null. */
+    public function runningPid(string $name, int $instance = 1): ?int
+    {
+        $state = $this->readProcessState($name, $instance);
+
+        return $this->running($state) ? $state['pid'] : null;
     }
 
     /** @return array{pid: int, startTicks: int} */

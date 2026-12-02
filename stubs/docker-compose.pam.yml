@@ -3,7 +3,10 @@ services:
     image: ghcr.io/push-in/pam:latest
     command: ["pam", "pam.php"]
     environment:
-      PORT: "3010"
+      # pam.php reads PAM_PORT and PAM_HOST; inside a container it must listen
+      # on all interfaces for the published port to reach it.
+      PAM_PORT: "3010"
+      PAM_HOST: "0.0.0.0"
     ports: ["3010:3010"]
     volumes: [".:/app"]
     working_dir: /app

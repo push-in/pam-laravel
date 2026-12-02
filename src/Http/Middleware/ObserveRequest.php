@@ -6,6 +6,7 @@ namespace Pam\Laravel\Http\Middleware;
 
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Pam\Laravel\Enums\SpanKind;
 use Pam\Laravel\Enums\SpanStatus;
 use Pam\Laravel\Services\LifecycleManager;
@@ -48,7 +49,7 @@ final readonly class ObserveRequest
             $response = $next($request);
             $duration = hrtime(true) - $started;
             $matchedRoute = $request->route();
-            $route = $matchedRoute->getName() ?? $matchedRoute->uri();
+            $route = $matchedRoute instanceof Route ? ($matchedRoute->getName() ?? $matchedRoute->uri()) : 'unmatched';
             $statusCode = $response->getStatusCode();
             if ($observabilityEnabled) {
                 $this->observability->request((string) $route, $statusCode, $duration);
