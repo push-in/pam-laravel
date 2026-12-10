@@ -19,6 +19,17 @@ final class ObservabilityRegistry
 {
     private const int MAX_SQL_LENGTH = 2048;
     private const int MAX_QUERY_SHAPES = 1024;
+    /** Dollar-quoted strings, comments and numbers: the same under both string readings. */
+    private const string OTHER_LITERALS = '|\$((?:[A-Za-z_]\w*)?)\$.*?\$\1\$'
+        . '|--[^\n]*|/\*.*?\*/|#(?![>\-])[^\n]*'
+        . '|\b0[xX][0-9a-fA-F]+\b|\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b';
+    private const string LITERALS_BACKSLASH_ESCAPES = '~\'(?:[^\'\\\\]|\\\\.|\'\')*\'|"(?:[^"\\\\]|\\\\.|"")*"'
+        . self::OTHER_LITERALS . '~s';
+    private const string LITERALS_STANDARD = '~\'(?:[^\']|\'\')*\'|"(?:[^"]|"")*"' . self::OTHER_LITERALS . '~s';
+    private const string DOUBLE_QUOTED = '~"(?:[^"]|"")*"~';
+    /** @var list<string> */
+    private const array DOUBLE_QUOTED_IDENTIFIER_DRIVERS = ['pgsql', 'sqlsrv'];
+    private const string UNTERMINATED_LITERAL = '~[\'"]|\$(?:[A-Za-z_]\w*)?\$|/\*~';
 
     private int $requests = 0;
     private int $errors = 0;
@@ -57,11 +68,11 @@ final class ObservabilityRegistry
         $this->trimRoutes();
     }
 
-    public function query(string $sql, float $milliseconds): void
+    public function query(string $sql, float $milliseconds, ?string $driver = null): void
     {
         ++$this->queries;
         $this->queryNanoseconds += (int) round($milliseconds * 1_000_000);
-        $shape = mb_substr(self::shape($sql), 0, self::MAX_SQL_LENGTH);
+        $shape = mb_substr(self::shape($sql, $driver), 0, self::MAX_SQL_LENGTH);
         if ($milliseconds >= ConfigValue::float('pam.observability.slow_query_ms', 100)) {
             $this->slowQueries[] = ['sql' => $shape, 'milliseconds' => $milliseconds];
             $limit = max(1, ConfigValue::int('pam.observability.query_limit', 128));
@@ -69,27 +80,61 @@ final class ObservabilityRegistry
                 array_shift($this->slowQueries);
             }
         }
-        if (!isset($this->requestQueryShapes[$shape]) && count($this->requestQueryShapes) >= self::MAX_QUERY_SHAPES) {
+        // SQLite's shape masks every "…" (see shape()), and Laravel quotes each SQLite identifier
+        // that way, so the N+1 detector counts by the query with its identifiers kept. That key
+        // stays in this request-scoped map and is never part of the snapshot.
+        $key = $driver === 'sqlite' ? mb_substr(self::mask($sql, true), 0, self::MAX_SQL_LENGTH) : $shape;
+        if (!isset($this->requestQueryShapes[$key]) && count($this->requestQueryShapes) >= self::MAX_QUERY_SHAPES) {
             // Queue workers and console commands never pass through beginRequest().
             $this->requestQueryShapes = [];
         }
-        $this->requestQueryShapes[$shape] = ($this->requestQueryShapes[$shape] ?? 0) + 1;
+        $this->requestQueryShapes[$key] = ($this->requestQueryShapes[$key] ?? 0) + 1;
         $threshold = max(2, ConfigValue::int('pam.observability.n_plus_one_threshold', 8));
-        if ($this->requestQueryShapes[$shape] === $threshold) {
+        if ($this->requestQueryShapes[$key] === $threshold) {
             $this->stateViolation('n-plus-one', "Query shape repeated {$threshold} times: {$shape}");
         }
     }
 
     /**
-     * The query with its string and number literals replaced by `?`, so the metrics show the
-     * query and never the values. A quoted string may hold `''` or `\'`; if the pattern fails,
-     * the whole query becomes `?`.
+     * The query with its literals replaced by `?`, so the metrics show the query and never the
+     * values: single-quoted strings, PostgreSQL dollar-quoted strings, hex and decimal numbers,
+     * comments, and double-quoted text unless the driver always reads `"…"` as an identifier
+     * (PostgreSQL, SQL Server). SQLite reads it as a string when no column has that name, so
+     * there it is masked too.
+     *
+     * A backslash before a quote escapes it in MySQL and ends the string in standard SQL
+     * (PostgreSQL, SQLite), so the query is masked under both readings. If they disagree, if a
+     * quote is left open, or if the pattern fails, the whole query becomes `?`.
      */
-    public static function shape(string $sql): string
+    public static function shape(string $sql, ?string $driver = null): string
     {
-        return preg_replace(["/'(?:[^'\\\\]|\\\\.|'')*'/s", '/\\b\\d+(?:\\.\\d+)?\\b/'], ['?', '?'], $sql)
-            // A PCRE failure must not fall back to the values.
-            ?? '?';
+        return self::mask($sql, in_array($driver, self::DOUBLE_QUOTED_IDENTIFIER_DRIVERS, true));
+    }
+
+    private static function mask(string $sql, bool $keepIdentifiers): string
+    {
+        $backslashEscapes = self::maskLiterals($sql, self::LITERALS_BACKSLASH_ESCAPES, $keepIdentifiers);
+        $standard = self::maskLiterals($sql, self::LITERALS_STANDARD, $keepIdentifiers);
+
+        return $backslashEscapes !== null && $backslashEscapes === $standard ? $backslashEscapes : '?';
+    }
+
+    private static function maskLiterals(string $sql, string $pattern, bool $keepIdentifiers): ?string
+    {
+        $masked = preg_replace_callback(
+            $pattern,
+            static fn (array $match): string => $keepIdentifiers && $match[0][0] === '"' ? $match[0] : '?',
+            $sql,
+        );
+        if ($masked === null) {
+            return null;
+        }
+        $rest = $keepIdentifiers ? preg_replace(self::DOUBLE_QUOTED, '', $masked) : $masked;
+        if ($rest === null || preg_match(self::UNTERMINATED_LITERAL, $rest) !== 0) {
+            return null;
+        }
+
+        return $masked;
     }
 
     public function job(JobEventType $type, string $job): void

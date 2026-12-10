@@ -53,10 +53,10 @@ pam artisan pam:mcp
 
 The default endpoints are:
 
-- `GET /__pam/health` for readiness and liveness;
+- `GET /__pam/health` for readiness and liveness: `ok`, `runtime`, `environment`, `database` and memory, nothing else;
 - `GET /__pam/metrics` for bounded process telemetry.
 
-Set `PAM_LARAVEL_OBSERVABILITY_TOKEN` to require a bearer token on metrics (`Authorization: Bearer <token>`; a missing or wrong token gets 403). With `APP_ENV=production` and no token, `/__pam/metrics` answers 404: the routes, timings and slow queries are never public in production, and `pam artisan pam:check-production` reports it (`observability-token`). In other environments the endpoint stays open without a token, and the check fails. Slow queries are recorded as their shape, with string and number literals replaced by `?`. The registry retains bounded route, query and state-violation data, preventing the observability layer itself from becoming a memory leak.
+Set `PAM_LARAVEL_OBSERVABILITY_TOKEN` to require a bearer token on metrics (`Authorization: Bearer <token>`; a missing or wrong token gets 403). Without a token, `/__pam/metrics` answers only with `APP_ENV=local` or `testing`; any other environment (`production`, `staging`, a misspelled name) gets 404, so the routes, timings and slow queries are never public in production. `pam artisan pam:check-production` reports it in the `observability-token` row: it warns when the endpoint is off for lack of a token and fails when it is public. Slow queries are recorded as their shape: string, dollar-quoted, hex and number literals and comments become `?` (double-quoted text too, except on PostgreSQL and SQL Server, where it is an identifier), and a query that cannot be read unambiguously is recorded as `?`. The registry retains bounded route, query and state-violation data, preventing the observability layer itself from becoming a memory leak.
 
 <a id="production-lifecycle"></a>
 ## <picture><img src=".github/assets/icons/shield.svg" width="22" height="22" alt=""></picture> Production lifecycle

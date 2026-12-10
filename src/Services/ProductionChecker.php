@@ -7,6 +7,7 @@ namespace Pam\Laravel\Services;
 use Illuminate\Foundation\Application;
 use Pam\Laravel\Enums\CheckStatus;
 use Pam\Laravel\Support\ConfigValue;
+use Pam\Laravel\Support\MetricsAccess;
 use Pam\Laravel\ValueObjects\CheckResult;
 
 final readonly class ProductionChecker
@@ -114,14 +115,14 @@ final readonly class ProductionChecker
         if (!ConfigValue::bool('pam.health.enabled', true)) {
             return new CheckResult('observability-token', CheckStatus::Pass, "The metrics endpoint {$path} is disabled.");
         }
-        if (ConfigValue::string('pam.health.token') !== '') {
+        if (MetricsAccess::token() !== '') {
             return new CheckResult('observability-token', CheckStatus::Pass, "The metrics endpoint {$path} requires PAM_LARAVEL_OBSERVABILITY_TOKEN.");
         }
-        if ($this->app->environment() === 'production') {
+        if (!MetricsAccess::isOpenWithoutToken($this->app)) {
             return new CheckResult(
                 'observability-token',
                 CheckStatus::Warning,
-                "The metrics endpoint {$path} answers 404 in production without a token.",
+                "The metrics endpoint {$path} answers 404 without a token outside local and testing.",
                 'Set PAM_LARAVEL_OBSERVABILITY_TOKEN to read the metrics with a bearer token.',
             );
         }

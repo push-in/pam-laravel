@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Pam\Laravel\Tests;
 
 use Illuminate\Support\Facades\Route;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Pam\Laravel\Http\Middleware\ObserveRequest;
 use Pam\Laravel\Services\ObservabilityRegistry;
 
@@ -45,9 +46,23 @@ final class ObservabilityRegistryTest extends TestCase
             ->assertJsonPath('routes.ping.count', 2);
     }
 
-    public function test_metrics_endpoint_is_off_in_production_without_a_token(): void
+    /**
+     * Without a token only local and testing serve the metrics: any other APP_ENV, including a
+     * misspelled production, keeps them closed.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function closedEnvironments(): iterable
     {
-        $this->app['env'] = 'production';
+        foreach (['production', 'prod', 'Production', 'production ', 'live', 'staging'] as $environment) {
+            yield json_encode($environment, JSON_THROW_ON_ERROR) => [$environment];
+        }
+    }
+
+    #[DataProvider('closedEnvironments')]
+    public function test_metrics_endpoint_is_off_without_a_token_outside_local_and_testing(string $environment): void
+    {
+        $this->app['env'] = $environment;
         config()->set('pam.health.token', null);
 
         $this->getJson('/__pam/metrics')->assertNotFound();
@@ -65,29 +80,107 @@ final class ObservabilityRegistryTest extends TestCase
             ->assertJsonStructure(['requests', 'routes', 'slowQueries']);
     }
 
-    public function test_metrics_endpoint_stays_open_outside_production_without_a_token(): void
+    public function test_metrics_endpoint_stays_open_in_local_and_testing_without_a_token(): void
     {
-        $this->app['env'] = 'local';
         config()->set('pam.health.token', null);
+        foreach (['local', 'testing'] as $environment) {
+            $this->app['env'] = $environment;
+            $this->getJson('/__pam/metrics')->assertOk();
+        }
+    }
 
-        $this->getJson('/__pam/metrics')->assertOk();
+    public function test_health_endpoint_does_not_serve_the_observability_snapshot(): void
+    {
+        $this->app['env'] = 'production';
+        config()->set('pam.health.token', null);
+        config()->set('pam.observability.slow_query_ms', 0);
+        $this->app->make(ObservabilityRegistry::class)
+            ->query('select * from u where pw = "hunter2"', 5.0, 'mysql');
+        Route::get('/visited-route-228', static fn (): string => 'ok')->middleware(ObserveRequest::class);
+        $this->get('/visited-route-228')->assertOk();
+
+        $response = $this->getJson('/__pam/health');
+        $response->assertOk()->assertJsonPath('runtime', 'pam')->assertJsonMissingPath('observability');
+        $body = (string) $response->getContent();
+        foreach (['slowQueries', 'routes', 'stateViolations', 'jobs', 'hunter2', 'visited-route-228', 'select'] as $leak) {
+            self::assertStringNotContainsString($leak, $body);
+        }
     }
 
     public function test_slow_queries_record_the_shape_without_literals(): void
     {
         config()->set('pam.observability.slow_query_ms', 0);
         $registry = new ObservabilityRegistry();
-        $registry->query("select * from users where email = 'ana@example.test' and pin = 4821", 3.0);
-        $registry->query("update notes set body = 'it''s private' where id = 7", 3.0);
-        $registry->query("select * from t where a = 'it\\'s secret' and b = 1.25", 3.0);
+        $registry->query("select * from users where email = 'ana@example.test' and pin = 4821", 3.0, 'mysql');
+        $registry->query("update notes set body = 'it''s private' where id = 7", 3.0, 'pgsql');
+        $registry->query('select * from "users" where "id" = ? and "name" = \'ana\'', 3.0, 'pgsql');
+        $registry->query('select * from "users" where "id" = ? and "pw" = "hunter2"', 3.0, 'sqlite');
 
-        $snapshot = $registry->snapshot();
         self::assertSame([
             ['sql' => 'select * from users where email = ? and pin = ?', 'milliseconds' => 3.0],
             ['sql' => 'update notes set body = ? where id = ?', 'milliseconds' => 3.0],
-            ['sql' => 'select * from t where a = ? and b = ?', 'milliseconds' => 3.0],
-        ], $snapshot['slowQueries']);
-        self::assertDoesNotMatchRegularExpression('/ana@|4821|private|secret|1\\.25/', (string) json_encode($snapshot));
+            ['sql' => 'select * from "users" where "id" = ? and "name" = ?', 'milliseconds' => 3.0],
+            ['sql' => 'select * from ? where ? = ? and ? = ?', 'milliseconds' => 3.0],
+        ], $registry->snapshot()['slowQueries']);
+    }
+
+    public function test_n_plus_one_on_sqlite_counts_each_table_apart(): void
+    {
+        config()->set('pam.observability.n_plus_one_threshold', 3);
+        $registry = new ObservabilityRegistry();
+        $registry->beginRequest();
+        foreach (['users', 'posts'] as $table) {
+            for ($i = 0; $i < 2; ++$i) {
+                $registry->query("select * from \"{$table}\" where \"id\" = ?", 1.0, 'sqlite');
+            }
+        }
+        self::assertFalse($registry->hasStateViolations());
+
+        $registry->query('select * from "users" where "id" = ?', 1.0, 'sqlite');
+        self::assertSame(
+            ['n-plus-one'],
+            array_column($registry->snapshot()['stateViolations'], 'kind'),
+        );
+        self::assertSame('Query shape repeated 3 times: select * from ? where ? = ?', $registry->snapshot()['stateViolations'][0]['detail']);
+    }
+
+    /** @return iterable<string, array{string, string, string|null}> */
+    public static function literalQueries(): iterable
+    {
+        // [query, the shape, the driver]: every literal is gone from the shape.
+        yield 'backslash quote in standard SQL' => ["select * from t where a = 'abc\\' , 'SECRET1'", '?', 'pgsql'];
+        yield 'backslash quote in MySQL' => ["select * from t where a = 'it\\'s SECRET1' and b = 1.25", '?', 'mysql'];
+        yield 'backslash quotes that pair up' => ["select 'a\\'SECRET1\\'c'", '?', null];
+        yield 'double-quoted string in MySQL' => ['select * from u where pw = "SECRET1"', 'select * from u where pw = ?', 'mysql'];
+        yield 'double-quoted string, unknown driver' => ['select * from u where pw = "SECRET1"', 'select * from u where pw = ?', null];
+        yield 'dollar quote' => ['select $$SECRET1$$ as a', 'select ? as a', 'pgsql'];
+        yield 'tagged dollar quote' => ['select $tag$SECRET1 $$ x$tag$ as a', 'select ? as a', 'pgsql'];
+        yield 'hex' => ['select * from k where v = 0xC0FFEE15', 'select * from k where v = ?', 'mysql'];
+        yield 'line comment' => ["select 1 -- SECRET1\nfrom t", "select ? ?\nfrom t", 'pgsql'];
+        yield 'block comment' => ['select /* SECRET1 */ 1', 'select ? ?', 'mysql'];
+        yield 'hash comment' => ["select 1 # SECRET1\nfrom t", "select ? ?\nfrom t", 'mysql'];
+        yield 'unterminated string' => ["select 'SECRET1", '?', 'mysql'];
+        yield 'unterminated dollar quote' => ['select $x$SECRET1', '?', 'pgsql'];
+        yield 'unterminated comment' => ['select 1 /* SECRET1', '?', 'mysql'];
+        yield 'unterminated identifier' => ['select "SECRET1', '?', 'pgsql'];
+        yield 'quote inside a comment' => ["select 1 -- it's\nfrom t where a = 'SECRET1'", "select ? ?\nfrom t where a = ?", 'pgsql'];
+        yield 'SQLite reads an unknown "…" as a string' => ['select * from "u" where "pw" = "SECRET1"', 'select * from ? where ? = ?', 'sqlite'];
+        yield 'exponent' => ['select * from t1 where x = 1e10', 'select * from t1 where x = ?', 'sqlite'];
+    }
+
+    #[DataProvider('literalQueries')]
+    public function test_shape_leaves_no_literal(string $sql, string $shape, ?string $driver): void
+    {
+        self::assertSame($shape, ObservabilityRegistry::shape($sql, $driver));
+        self::assertStringNotContainsString('SECRET1', ObservabilityRegistry::shape($sql, $driver));
+    }
+
+    public function test_shape_keeps_postgres_identifiers_and_operators(): void
+    {
+        self::assertSame(
+            'select "data" #> ? from "t" where "id" = $?',
+            ObservabilityRegistry::shape("select \"data\" #> '{a,b}' from \"t\" where \"id\" = \$1", 'pgsql'),
+        );
     }
 
     public function test_memory_stays_bounded(): void

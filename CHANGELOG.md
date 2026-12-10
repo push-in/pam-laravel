@@ -7,22 +7,32 @@ annotated `vX.Y.Z` tags on `main`, published to Packagist.
 
 ### Security
 
-- With `APP_ENV=production` and no `PAM_LARAVEL_OBSERVABILITY_TOKEN`,
-  `GET /__pam/metrics` answers 404 instead of serving the visited routes, their
-  timings, the jobs and the slow queries to anyone. **Upgrade note:** a
-  production deployment that reads the metrics without a token now has to set
-  `PAM_LARAVEL_OBSERVABILITY_TOKEN` and send it as a bearer token. Other
-  environments are unchanged.
-- Slow queries are recorded as their shape (string and number literals replaced
-  by `?`, including `''` and `\'` inside a string) instead of the raw SQL, so a
-  query built with literals no longer exposes its values. If the pattern fails
-  to run, the whole query is recorded as `?`.
+- Without `PAM_LARAVEL_OBSERVABILITY_TOKEN`, `GET /__pam/metrics` answers only
+  with `APP_ENV=local` or `testing`. Every other environment (`production`,
+  `staging`, `prod`, a misspelled name) gets 404 instead of the visited routes,
+  their timings, the jobs and the slow queries. **Upgrade note:** a deployment
+  outside local and testing that reads the metrics without a token now has to
+  set `PAM_LARAVEL_OBSERVABILITY_TOKEN` and send it as a bearer token.
+- `GET /__pam/health` no longer includes the `observability` snapshot. The
+  health endpoint has no token, and it served the same routes, timings and slow
+  queries in every environment. **Upgrade note:** read that data from
+  `/__pam/metrics`; the health report keeps `ok`, `runtime`, `environment`,
+  `database` and memory.
+- Slow queries, the N+1 detector and the `db.query` span summary use the query
+  shape instead of the raw SQL. Single-quoted, dollar-quoted, hex and number
+  literals and comments become `?`, and so does double-quoted text except on
+  PostgreSQL and SQL Server, where it is always an identifier (SQLite reads an
+  unknown `"name"` as a string, so it is masked there). The query is
+  read both with and without backslash escapes (MySQL and standard SQL differ
+  there); if the two readings disagree, a literal is left open, or the pattern
+  fails, the whole query is recorded as `?`.
 
 ### Added
 
 - `pam:check-production` has an `observability-token` row: it fails when the
-  metrics endpoint is public, warns in production without a token (the
-  endpoint is off) and passes with a token or with `PAM_LARAVEL_HEALTH_ENABLED=false`.
+  metrics endpoint is public (local or testing without a token), warns when it
+  is off for lack of a token, and passes with a token or with
+  `PAM_LARAVEL_HEALTH_ENABLED=false`.
 
 ## 0.1.51 - 2026-12-02
 

@@ -12,7 +12,7 @@ final class ProductionCheckerTest extends TestCase
 {
     public function test_a_public_metrics_endpoint_fails_the_check(): void
     {
-        $this->app['env'] = 'staging';
+        $this->app['env'] = 'local';
         config()->set('pam.health.token', null);
 
         $result = $this->observability();
@@ -21,14 +21,15 @@ final class ProductionCheckerTest extends TestCase
         self::assertStringContainsString('PAM_LARAVEL_OBSERVABILITY_TOKEN', (string) $result->remediation);
     }
 
-    public function test_production_without_a_token_warns_that_the_endpoint_is_off(): void
+    public function test_no_token_outside_local_and_testing_warns_that_the_endpoint_is_off(): void
     {
-        $this->app['env'] = 'production';
         config()->set('pam.health.token', null);
-
-        $result = $this->observability();
-        self::assertSame(CheckStatus::Warning, $result->status);
-        self::assertStringContainsString('answers 404 in production', $result->message);
+        foreach (['production', 'prod', 'staging'] as $environment) {
+            $this->app['env'] = $environment;
+            $result = $this->observability();
+            self::assertSame(CheckStatus::Warning, $result->status, $environment);
+            self::assertStringContainsString('answers 404 without a token', $result->message);
+        }
     }
 
     public function test_a_token_or_a_disabled_endpoint_passes(): void
@@ -44,7 +45,7 @@ final class ProductionCheckerTest extends TestCase
 
     public function test_the_command_lists_the_check(): void
     {
-        $this->app['env'] = 'staging';
+        $this->app['env'] = 'local';
         config()->set('pam.health.token', null);
 
         $this->artisan('pam:check-production', ['--json' => true])
