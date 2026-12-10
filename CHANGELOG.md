@@ -5,6 +5,8 @@ annotated `vX.Y.Z` tags on `main`, published to Packagist.
 
 ## Unreleased
 
+## 0.1.52 - 2026-12-10
+
 ### Security
 
 - Without `PAM_LARAVEL_OBSERVABILITY_TOKEN`, `GET /__pam/metrics` answers only
