@@ -155,6 +155,10 @@ final class ObservabilityRegistryTest extends TestCase
         yield 'double-quoted string, unknown driver' => ['select * from u where pw = "SECRET1"', 'select * from u where pw = ?', null];
         yield 'dollar quote' => ['select $$SECRET1$$ as a', 'select ? as a', 'pgsql'];
         yield 'tagged dollar quote' => ['select $tag$SECRET1 $$ x$tag$ as a', 'select ? as a', 'pgsql'];
+        yield 'MySQL binary literal' => ['select * from k where v = 0b1110011001111101', 'select * from k where v = ?', 'mysql'];
+        yield 'MySQL hash comment shaped like a PostgreSQL operator' => ["select 1 #-SECRET1\nfrom t", '?', 'mysql'];
+        yield 'MySQL hash comment with #>' => ["select 1 #>SECRET1\nfrom t", '?', 'mariadb'];
+        yield 'hash operator, unknown driver' => ["select 1 #>SECRET1", '?', null];
         yield 'hex' => ['select * from k where v = 0xC0FFEE15', 'select * from k where v = ?', 'mysql'];
         yield 'line comment' => ["select 1 -- SECRET1\nfrom t", "select ? ?\nfrom t", 'pgsql'];
         yield 'block comment' => ['select /* SECRET1 */ 1', 'select ? ?', 'mysql'];

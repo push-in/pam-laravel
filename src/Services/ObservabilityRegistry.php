@@ -22,7 +22,7 @@ final class ObservabilityRegistry
     /** Dollar-quoted strings, comments and numbers: the same under both string readings. */
     private const string OTHER_LITERALS = '|\$((?:[A-Za-z_]\w*)?)\$.*?\$\1\$'
         . '|--[^\n]*|/\*.*?\*/|#(?![>\-])[^\n]*'
-        . '|\b0[xX][0-9a-fA-F]+\b|\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b';
+        . '|\b0[bB][01]+\b|\b0[xX][0-9a-fA-F]+\b|\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b';
     private const string LITERALS_BACKSLASH_ESCAPES = '~\'(?:[^\'\\\\]|\\\\.|\'\')*\'|"(?:[^"\\\\]|\\\\.|"")*"'
         . self::OTHER_LITERALS . '~s';
     private const string LITERALS_STANDARD = '~\'(?:[^\']|\'\')*\'|"(?:[^"]|"")*"' . self::OTHER_LITERALS . '~s';
@@ -108,7 +108,15 @@ final class ObservabilityRegistry
      */
     public static function shape(string $sql, ?string $driver = null): string
     {
-        return self::mask($sql, in_array($driver, self::DOUBLE_QUOTED_IDENTIFIER_DRIVERS, true));
+        $masked = self::mask($sql, in_array($driver, self::DOUBLE_QUOTED_IDENTIFIER_DRIVERS, true));
+        // `#>` and `#-` are PostgreSQL operators, so OTHER_LITERALS keeps them; on MySQL and
+        // MariaDB they start a comment, whose text would then stay. Anywhere but PostgreSQL one
+        // left in place makes the whole query `?`.
+        if ($driver !== 'pgsql' && preg_match('/#[>\-]/', $masked) !== 0) {
+            return '?';
+        }
+
+        return $masked;
     }
 
     private static function mask(string $sql, bool $keepIdentifiers): string

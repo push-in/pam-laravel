@@ -19,12 +19,13 @@ annotated `vX.Y.Z` tags on `main`, published to Packagist.
   `/__pam/metrics`; the health report keeps `ok`, `runtime`, `environment`,
   `database` and memory.
 - Slow queries, the N+1 detector and the `db.query` span summary use the query
-  shape instead of the raw SQL. Single-quoted, dollar-quoted, hex and number
+  shape instead of the raw SQL. Single-quoted, dollar-quoted, hex, binary and number
   literals and comments become `?`, and so does double-quoted text except on
   PostgreSQL and SQL Server, where it is always an identifier (SQLite reads an
   unknown `"name"` as a string, so it is masked there). The query is
   read both with and without backslash escapes (MySQL and standard SQL differ
-  there); if the two readings disagree, a literal is left open, or the pattern
+  there); if the two readings disagree, a literal is left open, a `#>` or `#-`
+  (PostgreSQL operators, MySQL comments) remains outside PostgreSQL, or the pattern
   fails, the whole query is recorded as `?`.
 
 ### Added
