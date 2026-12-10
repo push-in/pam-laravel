@@ -40,6 +40,7 @@ final readonly class ProductionChecker
             $this->boolean('storage', is_writable(storage_path()), 'Storage is writable.', 'Set PAM_LARAVEL_STORAGE_PATH to a writable persistent directory.'),
             $this->pathCheck('bootstrap-cache', base_path('bootstrap/cache')),
             $this->boolean('composer-lock', is_file(base_path('composer.lock')), 'composer.lock is present.', 'Commit composer.lock and deploy with `--no-dev --classmap-authoritative`.'),
+            $this->observabilityCheck(),
             $this->sapiCheck(),
         ];
 
@@ -104,6 +105,32 @@ final readonly class ProductionChecker
             $driver !== 'sync' || $allowed,
             "Queue driver `{$driver}` satisfies the deployment policy.",
             'Use Redis, database, SQS or another asynchronous queue for production workloads.',
+        );
+    }
+
+    private function observabilityCheck(): CheckResult
+    {
+        $path = ConfigValue::string('pam.health.metrics_path', '/__pam/metrics');
+        if (!ConfigValue::bool('pam.health.enabled', true)) {
+            return new CheckResult('observability-token', CheckStatus::Pass, "The metrics endpoint {$path} is disabled.");
+        }
+        if (ConfigValue::string('pam.health.token') !== '') {
+            return new CheckResult('observability-token', CheckStatus::Pass, "The metrics endpoint {$path} requires PAM_LARAVEL_OBSERVABILITY_TOKEN.");
+        }
+        if ($this->app->environment() === 'production') {
+            return new CheckResult(
+                'observability-token',
+                CheckStatus::Warning,
+                "The metrics endpoint {$path} answers 404 in production without a token.",
+                'Set PAM_LARAVEL_OBSERVABILITY_TOKEN to read the metrics with a bearer token.',
+            );
+        }
+
+        return new CheckResult(
+            'observability-token',
+            CheckStatus::Failure,
+            "The metrics endpoint {$path} is public: it serves routes, timings and slow queries to anyone.",
+            'Set PAM_LARAVEL_OBSERVABILITY_TOKEN (sent as a bearer token), or PAM_LARAVEL_HEALTH_ENABLED=false.',
         );
     }
 

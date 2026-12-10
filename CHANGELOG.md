@@ -3,6 +3,27 @@
 All notable changes to `pushinbr/pam-laravel` are documented here. Releases are
 annotated `vX.Y.Z` tags on `main`, published to Packagist.
 
+## Unreleased
+
+### Security
+
+- With `APP_ENV=production` and no `PAM_LARAVEL_OBSERVABILITY_TOKEN`,
+  `GET /__pam/metrics` answers 404 instead of serving the visited routes, their
+  timings, the jobs and the slow queries to anyone. **Upgrade note:** a
+  production deployment that reads the metrics without a token now has to set
+  `PAM_LARAVEL_OBSERVABILITY_TOKEN` and send it as a bearer token. Other
+  environments are unchanged.
+- Slow queries are recorded as their shape (string and number literals replaced
+  by `?`, including `''` and `\'` inside a string) instead of the raw SQL, so a
+  query built with literals no longer exposes its values. If the pattern fails
+  to run, the whole query is recorded as `?`.
+
+### Added
+
+- `pam:check-production` has an `observability-token` row: it fails when the
+  metrics endpoint is public, warns in production without a token (the
+  endpoint is off) and passes with a token or with `PAM_LARAVEL_HEALTH_ENABLED=false`.
+
 ## 0.1.51 - 2026-12-02
 
 ### Fixed

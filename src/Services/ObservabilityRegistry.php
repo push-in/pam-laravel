@@ -61,14 +61,14 @@ final class ObservabilityRegistry
     {
         ++$this->queries;
         $this->queryNanoseconds += (int) round($milliseconds * 1_000_000);
+        $shape = mb_substr(self::shape($sql), 0, self::MAX_SQL_LENGTH);
         if ($milliseconds >= ConfigValue::float('pam.observability.slow_query_ms', 100)) {
-            $this->slowQueries[] = ['sql' => mb_substr($sql, 0, self::MAX_SQL_LENGTH), 'milliseconds' => $milliseconds];
+            $this->slowQueries[] = ['sql' => $shape, 'milliseconds' => $milliseconds];
             $limit = max(1, ConfigValue::int('pam.observability.query_limit', 128));
             if (count($this->slowQueries) > $limit) {
                 array_shift($this->slowQueries);
             }
         }
-        $shape = mb_substr(preg_replace(["/'[^']*'/", '/\\b\\d+\\b/'], ['?', '?'], $sql) ?: $sql, 0, self::MAX_SQL_LENGTH);
         if (!isset($this->requestQueryShapes[$shape]) && count($this->requestQueryShapes) >= self::MAX_QUERY_SHAPES) {
             // Queue workers and console commands never pass through beginRequest().
             $this->requestQueryShapes = [];
@@ -78,6 +78,18 @@ final class ObservabilityRegistry
         if ($this->requestQueryShapes[$shape] === $threshold) {
             $this->stateViolation('n-plus-one', "Query shape repeated {$threshold} times: {$shape}");
         }
+    }
+
+    /**
+     * The query with its string and number literals replaced by `?`, so the metrics show the
+     * query and never the values. A quoted string may hold `''` or `\'`; if the pattern fails,
+     * the whole query becomes `?`.
+     */
+    public static function shape(string $sql): string
+    {
+        return preg_replace(["/'(?:[^'\\\\]|\\\\.|'')*'/s", '/\\b\\d+(?:\\.\\d+)?\\b/'], ['?', '?'], $sql)
+            // A PCRE failure must not fall back to the values.
+            ?? '?';
     }
 
     public function job(JobEventType $type, string $job): void

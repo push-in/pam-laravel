@@ -244,8 +244,7 @@ final class PamServiceProvider extends ServiceProvider
 
     private function querySummary(string $sql): string
     {
-        $normalized = preg_replace(["/'[^']*'/", '/\b\d+\b/'], ['?', '?'], $sql) ?: $sql;
-        $summary = preg_replace('/\s+/', ' ', trim($normalized)) ?: 'query';
+        $summary = preg_replace('/\s+/', ' ', trim(ObservabilityRegistry::shape($sql))) ?: 'query';
 
         return mb_substr($summary, 0, 160);
     }
@@ -262,7 +261,12 @@ final class PamServiceProvider extends ServiceProvider
         })->name('pam.health');
         Route::get(ConfigValue::string('pam.health.metrics_path', '/__pam/metrics'), function (ObservabilityRegistry $registry) {
             $token = ConfigValue::string('pam.health.token');
-            if ($token !== '' && !hash_equals($token, (string) request()->bearerToken())) {
+            if ($token === '') {
+                // Without a token the metrics are public, which production never wants.
+                if (app()->environment('production')) {
+                    abort(404);
+                }
+            } elseif (!hash_equals($token, (string) request()->bearerToken())) {
                 abort(403);
             }
             return response()->json($registry->snapshot());

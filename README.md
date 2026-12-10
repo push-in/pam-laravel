@@ -56,7 +56,7 @@ The default endpoints are:
 - `GET /__pam/health` for readiness and liveness;
 - `GET /__pam/metrics` for bounded process telemetry.
 
-Set `PAM_LARAVEL_OBSERVABILITY_TOKEN` to require a bearer token on metrics. The registry retains bounded route, query and state-violation data, preventing the observability layer itself from becoming a memory leak.
+Set `PAM_LARAVEL_OBSERVABILITY_TOKEN` to require a bearer token on metrics (`Authorization: Bearer <token>`; a missing or wrong token gets 403). With `APP_ENV=production` and no token, `/__pam/metrics` answers 404: the routes, timings and slow queries are never public in production, and `pam artisan pam:check-production` reports it (`observability-token`). In other environments the endpoint stays open without a token, and the check fails. Slow queries are recorded as their shape, with string and number literals replaced by `?`. The registry retains bounded route, query and state-violation data, preventing the observability layer itself from becoming a memory leak.
 
 <a id="production-lifecycle"></a>
 ## <picture><img src=".github/assets/icons/shield.svg" width="22" height="22" alt=""></picture> Production lifecycle

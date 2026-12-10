@@ -45,6 +45,51 @@ final class ObservabilityRegistryTest extends TestCase
             ->assertJsonPath('routes.ping.count', 2);
     }
 
+    public function test_metrics_endpoint_is_off_in_production_without_a_token(): void
+    {
+        $this->app['env'] = 'production';
+        config()->set('pam.health.token', null);
+
+        $this->getJson('/__pam/metrics')->assertNotFound();
+    }
+
+    public function test_metrics_endpoint_requires_the_token_when_one_is_set(): void
+    {
+        $this->app['env'] = 'production';
+        config()->set('pam.health.token', 'metrics-token-228');
+
+        $this->getJson('/__pam/metrics')->assertForbidden();
+        $this->getJson('/__pam/metrics', ['Authorization' => 'Bearer wrong-token'])->assertForbidden();
+        $this->getJson('/__pam/metrics', ['Authorization' => 'Bearer metrics-token-228'])
+            ->assertOk()
+            ->assertJsonStructure(['requests', 'routes', 'slowQueries']);
+    }
+
+    public function test_metrics_endpoint_stays_open_outside_production_without_a_token(): void
+    {
+        $this->app['env'] = 'local';
+        config()->set('pam.health.token', null);
+
+        $this->getJson('/__pam/metrics')->assertOk();
+    }
+
+    public function test_slow_queries_record_the_shape_without_literals(): void
+    {
+        config()->set('pam.observability.slow_query_ms', 0);
+        $registry = new ObservabilityRegistry();
+        $registry->query("select * from users where email = 'ana@example.test' and pin = 4821", 3.0);
+        $registry->query("update notes set body = 'it''s private' where id = 7", 3.0);
+        $registry->query("select * from t where a = 'it\\'s secret' and b = 1.25", 3.0);
+
+        $snapshot = $registry->snapshot();
+        self::assertSame([
+            ['sql' => 'select * from users where email = ? and pin = ?', 'milliseconds' => 3.0],
+            ['sql' => 'update notes set body = ? where id = ?', 'milliseconds' => 3.0],
+            ['sql' => 'select * from t where a = ? and b = ?', 'milliseconds' => 3.0],
+        ], $snapshot['slowQueries']);
+        self::assertDoesNotMatchRegularExpression('/ana@|4821|private|secret|1\\.25/', (string) json_encode($snapshot));
+    }
+
     public function test_memory_stays_bounded(): void
     {
         config()->set('pam.observability.route_limit', 8);
