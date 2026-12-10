@@ -8,12 +8,18 @@ use Illuminate\Foundation\Application;
 use Illuminate\Database\DatabaseManager;
 use Throwable;
 
+/**
+ * Readiness report for load balancers and orchestrators.
+ *
+ * The health endpoint has no token, so the report holds only what a probe needs.
+ * The observability snapshot (routes, timings, slow queries, jobs) is served by
+ * the metrics endpoint, which applies MetricsAccess.
+ */
 final readonly class HealthReporter
 {
     public function __construct(
         private Application $app,
         private DatabaseManager $database,
-        private ObservabilityRegistry $observability,
     ) {
     }
 
@@ -34,7 +40,6 @@ final readonly class HealthReporter
             'database' => $database,
             'memory_bytes' => memory_get_usage(true),
             'peak_memory_bytes' => memory_get_peak_usage(true),
-            'observability' => $this->observability->snapshot(),
         ];
     }
 }

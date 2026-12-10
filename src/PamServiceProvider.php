@@ -60,6 +60,7 @@ use Pam\Laravel\Services\RemoteControlClient;
 use Pam\Laravel\Services\StateGuard;
 use Pam\Laravel\Services\TelemetryManager;
 use Pam\Laravel\Support\ConfigValue;
+use Pam\Laravel\Support\MetricsAccess;
 use Throwable;
 
 final class PamServiceProvider extends ServiceProvider
@@ -137,7 +138,7 @@ final class PamServiceProvider extends ServiceProvider
             $router->pushMiddlewareToGroup('api', ObserveRequest::class);
             DB::listen(function (QueryExecuted $query) use ($observabilityEnabled, $telemetryEnabled): void {
                 if ($observabilityEnabled) {
-                    $this->app->make(ObservabilityRegistry::class)->query($query->sql, (float) $query->time);
+                    $this->app->make(ObservabilityRegistry::class)->query($query->sql, (float) $query->time, $query->connection->getDriverName());
                 }
                 if ($telemetryEnabled) {
                     $this->app->make(TelemetryManager::class)->child(
@@ -146,7 +147,7 @@ final class PamServiceProvider extends ServiceProvider
                         (int) round(((float) $query->time) * 1_000_000),
                         [
                             'db.system.name' => $query->connectionName,
-                            'db.query.summary' => $this->querySummary($query->sql),
+                            'db.query.summary' => $this->querySummary($query->sql, $query->connection->getDriverName()),
                         ],
                     );
                 }
@@ -242,10 +243,9 @@ final class PamServiceProvider extends ServiceProvider
         }
     }
 
-    private function querySummary(string $sql): string
+    private function querySummary(string $sql, string $driver): string
     {
-        $normalized = preg_replace(["/'[^']*'/", '/\b\d+\b/'], ['?', '?'], $sql) ?: $sql;
-        $summary = preg_replace('/\s+/', ' ', trim($normalized)) ?: 'query';
+        $summary = preg_replace('/\s+/', ' ', trim(ObservabilityRegistry::shape($sql, $driver))) ?: 'query';
 
         return mb_substr($summary, 0, 160);
     }
@@ -261,8 +261,13 @@ final class PamServiceProvider extends ServiceProvider
             return response()->json($report, $report['ok'] ? 200 : 503);
         })->name('pam.health');
         Route::get(ConfigValue::string('pam.health.metrics_path', '/__pam/metrics'), function (ObservabilityRegistry $registry) {
-            $token = ConfigValue::string('pam.health.token');
-            if ($token !== '' && !hash_equals($token, (string) request()->bearerToken())) {
+            $token = MetricsAccess::token();
+            if ($token === '') {
+                // Without a token the metrics are public, so only local and testing serve them.
+                if (!MetricsAccess::isOpenWithoutToken(app())) {
+                    abort(404);
+                }
+            } elseif (!hash_equals($token, (string) request()->bearerToken())) {
                 abort(403);
             }
             return response()->json($registry->snapshot());
