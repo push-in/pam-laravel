@@ -137,7 +137,7 @@ final readonly class ProductionChecker
 
     private function sapiCheck(): CheckResult
     {
-        $isPam = PHP_SAPI === 'embed' || getenv('PAM_CLI_MODE') === '1';
+        $isPam = self::isPamSapi(PHP_SAPI) || getenv('PAM_CLI_MODE') === '1';
 
         return new CheckResult(
             'sapi',
@@ -145,6 +145,18 @@ final readonly class ProductionChecker
             "Runtime SAPI is `".PHP_SAPI.'`.',
             $isPam ? null : 'Run the command through `pam artisan`, not the system PHP CLI.',
         );
+    }
+
+    /**
+     * The SAPI names PAM runs PHP under: `embed` for `pam artisan` and scripts
+     * (and every worker up to PAM 2.2.44), `pam` in the HTTP workers of
+     * `pam start` after it.
+     *
+     * @internal
+     */
+    public static function isPamSapi(string $sapi): bool
+    {
+        return $sapi === 'embed' || $sapi === 'pam';
     }
 
     private function pathCheck(string $id, string $path): CheckResult

@@ -53,6 +53,14 @@ final class ProductionCheckerTest extends TestCase
             ->assertFailed();
     }
 
+    public function test_both_pam_sapi_names_count_as_pam(): void
+    {
+        self::assertTrue(ProductionChecker::isPamSapi('embed'));
+        self::assertTrue(ProductionChecker::isPamSapi('pam'));
+        self::assertFalse(ProductionChecker::isPamSapi('cli'));
+        self::assertFalse(ProductionChecker::isPamSapi('fpm-fcgi'));
+    }
+
     private function observability(): CheckResult
     {
         $results = array_values(array_filter(

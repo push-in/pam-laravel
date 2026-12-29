@@ -5,6 +5,12 @@ annotated `vX.Y.Z` tags on `main`, published to Packagist.
 
 ## Unreleased
 
+### Fixed
+
+- `pam:check-production` (and the `pam_check_production` MCP tool) also
+  recognises the `pam` SAPI, the name the HTTP workers of `pam start` report
+  after PAM 2.2.44, instead of warning that the check runs outside PAM.
+
 ## 0.1.52 - 2026-12-10
 
 ### Security
