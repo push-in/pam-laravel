@@ -3,7 +3,7 @@
 All notable changes to `pushinbr/pam-laravel` are documented here. Releases are
 annotated `vX.Y.Z` tags on `main`, published to Packagist.
 
-## Unreleased
+## 0.1.53 - 2026-12-30
 
 ### Fixed
 
